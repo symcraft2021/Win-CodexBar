@@ -504,10 +504,21 @@ impl Provider for OpenCodeGoProvider {
                         Ok(result) => return Ok(result),
                         Err(e) if Self::web_error_allows_local_fallback(ctx, &e) => {
                             tracing::debug!(
-                                "OpenCode Go web failed in scoped Auto; trying local: {e}"
+                                "OpenCode Go web failed in scoped Auto; trying API/local: {e}"
                             );
                         }
                         Err(e) => return Err(e),
+                    }
+                    if let Some(api_key) = usage_api::resolve_api_key(ctx) {
+                        match usage_api::fetch(&self.client, ctx, &api_key, "api").await {
+                            Ok(result) => return Ok(result),
+                            Err(e) => {
+                                tracing::debug!(
+                                    "OpenCode Go API fallback failed in scoped Auto: {}",
+                                    crate::logging::safe_error_message(&e)
+                                );
+                            }
+                        }
                     }
                     // The scoped session just failed; do not retry it as an overlay.
                     return self.fetch_local_with_balance(ctx, false).await;
@@ -588,6 +599,28 @@ impl Provider for OpenCodeGoProvider {
     /// provider imports one when it will use it instead of on every refresh.
     fn owns_browser_cookie_resolution(&self) -> bool {
         true
+    }
+
+    fn retains_last_good_on_transport_failure(&self) -> bool {
+        true
+    }
+
+    fn last_good_failure_policy_for_error(
+        &self,
+        error: &ProviderError,
+    ) -> crate::core::LastGoodFailurePolicy {
+        if error.is_transport_failure() {
+            return crate::core::LastGoodFailurePolicy::PreserveOnceThenSurface;
+        }
+        match error {
+            ProviderError::AuthRequired | ProviderError::NoCookies => {
+                crate::core::LastGoodFailurePolicy::PreserveOnceThenSurface
+            }
+            ProviderError::Parse(_) | ProviderError::Other(_) => {
+                crate::core::LastGoodFailurePolicy::PreserveOnceThenSurface
+            }
+            _ => crate::core::LastGoodFailurePolicy::Replace,
+        }
     }
 }
 

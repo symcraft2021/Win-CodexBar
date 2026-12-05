@@ -1,0 +1,72 @@
+name: Fork Test and Windows Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/opencodego-usage-recovery
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-and-test:
+    name: Test and Build Windows Binaries
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/desktop-tauri/package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+          cache: pnpm
+          cache-dependency-path: apps/desktop-tauri/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm --dir apps/desktop-tauri install --frozen-lockfile
+
+      - name: Run frontend tests
+        run: pnpm --dir apps/desktop-tauri vitest run src/components/MenuCard.test.tsx src/components/card/CardHeader.test.tsx
+
+      - name: Run Rust OpenCode Go and refresh tests
+        run: |
+          cargo test --manifest-path rust/Cargo.toml opencodego
+          cargo test --manifest-path apps/desktop-tauri/src-tauri/Cargo.toml provider_refresh
+
+      - name: Build CLI and Tauri Desktop binaries
+        run: |
+          cargo build --release --manifest-path rust/Cargo.toml --bin codexbar
+          pnpm --dir apps/desktop-tauri tauri build --no-bundle
+
+      - name: Stage binaries
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-bin | Out-Null
+          Copy-Item "target/release/codexbar.exe" "dist-bin/codexbar-cli.exe"
+          Copy-Item "target/release/codexbar-desktop-tauri.exe" "dist-bin/codexbar-desktop.exe"
+
+      - name: Upload built Windows binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-codexbar-binaries
+          path: dist-bin/*

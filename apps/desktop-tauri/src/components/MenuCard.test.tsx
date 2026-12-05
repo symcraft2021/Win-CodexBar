@@ -1791,4 +1791,29 @@ describe("MenuCard column layout", () => {
     expect(content).toContain("display: flex");
     expect(content).toContain("flex-direction: column");
   });
+
+  it("shows stale cached opencodego metrics with last-fetched notice on error, and hides uninitialized metrics", async () => {
+    const stale = provider(
+      "OpenCode Go workspace API endpoint is deprecated/gone (HTTP 410 Gone)",
+      42,
+    );
+    stale.providerId = "opencodego";
+    stale.displayName = "OpenCode Go";
+    stale.updatedAt = "2026-12-05T01:40:00Z";
+    const { container, unmount } = renderCard(stale);
+    expect(await screen.findByText(/Stale data \(last fetched:/)).toBeInTheDocument();
+    expect(container.querySelector(".menu-metric")).toBeInTheDocument();
+    unmount();
+
+    const empty = provider("OpenCode Go API error: HTTP 410 Gone", 0);
+    empty.providerId = "opencodego";
+    empty.displayName = "OpenCode Go";
+    empty.updatedAt = "";
+    empty.primary.usageKnown = false;
+    const { container: emptyContainer } = renderCard(empty);
+    expect(
+      await screen.findByText("OpenCode Go API error: HTTP 410 Gone"),
+    ).toBeInTheDocument();
+    expect(emptyContainer.querySelector(".menu-metric")).toBeNull();
+  });
 });

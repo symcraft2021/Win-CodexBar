@@ -314,11 +314,20 @@ export default function MenuCard({
   // usage block last, set off by a single hairline.
   const modern = panelStyle !== "classic";
   const sections: { key: string; node: ReactNode }[] = [];
-  if (presence.hasMetrics || presence.planDateNote) {
+  const staleCachedNotice =
+    provider.error &&
+    provider.providerId === "opencodego" &&
+    provider.updatedAt?.trim() &&
+    provider.primary.usageKnown !== false
+      ? `Stale data (last fetched: ${new Date(provider.updatedAt).toLocaleString()})`
+      : null;
+
+  if (presence.hasMetrics || presence.planDateNote || staleCachedNotice) {
     sections.push({
       key: "metrics",
       node: (
         <>
+          {staleCachedNotice && <p className="card-notes">{staleCachedNotice}</p>}
           {presence.hasMetrics && (
             <section className="menu-card__metrics">
               {metrics.map((metric) => (

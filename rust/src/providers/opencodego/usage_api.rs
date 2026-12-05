@@ -1,7 +1,9 @@
 use chrono::{DateTime, Utc};
 use reqwest::Client;
 
-use crate::core::{FetchContext, ProviderError, ProviderFetchResult, UsageSnapshot};
+use crate::core::{
+    FetchContext, ProviderDisplayDetail, ProviderError, ProviderFetchResult, UsageSnapshot,
+};
 
 const USAGE_API_URL: &str = "https://opencode.ai/zen/go/v1/usage";
 
@@ -93,8 +95,8 @@ pub(super) async fn fetch(
     if !status.is_success() {
         return Err(api_error(status, &body));
     }
-    let usage = parse_usage_text(&body, Utc::now())?;
-    Ok(ProviderFetchResult::new(usage, source_label))
+    let (usage, details) = parse_usage_with_details(&body, Utc::now())?;
+    Ok(ProviderFetchResult::new(usage, source_label).with_display_details(details))
 }
 
 /// Build the error for a non-success usage response. The server-controlled
@@ -110,30 +112,130 @@ fn api_error(status: reqwest::StatusCode, body: &str) -> ProviderError {
                 .map(str::to_string)
         })
         .unwrap_or_else(|| format!("HTTP {status}"));
-    ProviderError::Other(format!(
-        "OpenCode Go API error: {}",
-        crate::logging::safe_error_message(&message)
-    ))
+    let safe = crate::logging::safe_error_message(&message);
+    match status {
+        reqwest::StatusCode::GONE => ProviderError::Other(format!(
+            "OpenCode Go API deprecated or changed (HTTP 410 Gone): {safe}"
+        )),
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED => {
+            ProviderError::Other(format!(
+                "OpenCode Go API endpoint unavailable or changed (HTTP {status}): {safe}"
+            ))
+        }
+        _ => ProviderError::Other(format!("OpenCode Go API error: {safe}")),
+    }
 }
 
-fn parse_usage_text(text: &str, now: DateTime<Utc>) -> Result<UsageSnapshot, ProviderError> {
+struct ApiWindow {
+    percent: f64,
+    resets_at: DateTime<Utc>,
+    status: Option<String>,
+}
+
+impl ApiWindow {
+    fn is_rate_limited(&self) -> bool {
+        self.status.as_deref().is_some_and(|raw| {
+            matches!(
+                raw.trim().to_ascii_lowercase().as_str(),
+                "rate-limited" | "rate_limited" | "limit-reached" | "limit_reached" | "exhausted"
+            )
+        })
+    }
+
+    fn remaining_percent(&self) -> f64 {
+        (100.0 - self.percent).clamp(0.0, 100.0)
+    }
+
+    fn as_go_window(&self) -> super::GoWindow {
+        (self.percent, self.resets_at)
+    }
+}
+
+fn format_remaining_percent(value: f64) -> String {
+    if (value - value.round()).abs() < 0.05 {
+        format!("{:.0}%", value.round())
+    } else {
+        format!("{value:.1}%")
+    }
+}
+
+fn parse_usage_with_details(
+    text: &str,
+    now: DateTime<Utc>,
+) -> Result<(UsageSnapshot, Vec<ProviderDisplayDetail>), ProviderError> {
     let value: serde_json::Value = serde_json::from_str(text)
         .map_err(|e| ProviderError::Parse(format!("Invalid OpenCode Go API JSON: {e}")))?;
     let usage = value.get("usage").unwrap_or(&value);
     let rolling = api_window(usage, &["rolling", "rollingUsage", "rolling_usage"], now)
         .ok_or_else(|| ProviderError::Parse("Missing rolling usage window".to_string()))?;
-    Ok(super::go_snapshot(
-        rolling,
-        api_window(usage, &["weekly", "weeklyUsage", "weekly_usage"], now),
-        api_window(usage, &["monthly", "monthlyUsage", "monthly_usage"], now),
-    ))
+    let weekly = api_window(usage, &["weekly", "weeklyUsage", "weekly_usage"], now);
+    let monthly = api_window(usage, &["monthly", "monthlyUsage", "monthly_usage"], now);
+
+    let mut limited_lanes = Vec::new();
+    if rolling.is_rate_limited() {
+        limited_lanes.push("5h");
+    }
+    if weekly.as_ref().is_some_and(ApiWindow::is_rate_limited) {
+        limited_lanes.push("Weekly");
+    }
+    if monthly.as_ref().is_some_and(ApiWindow::is_rate_limited) {
+        limited_lanes.push("30d");
+    }
+
+    let mut snapshot = super::go_snapshot(
+        rolling.as_go_window(),
+        weekly.as_ref().map(ApiWindow::as_go_window),
+        monthly.as_ref().map(ApiWindow::as_go_window),
+    );
+    if !limited_lanes.is_empty() {
+        snapshot = snapshot.with_login_method("OpenCode Go (Rate limited)");
+    }
+
+    let mut details = Vec::new();
+    let status_value = if limited_lanes.is_empty() {
+        "OK".to_string()
+    } else {
+        format!("Rate limited ({})", limited_lanes.join(", "))
+    };
+    if let Some(detail) = ProviderDisplayDetail::new("status", "Status", status_value) {
+        details.push(detail);
+    }
+
+    let mut remaining_parts = vec![format!(
+        "5h: {}",
+        format_remaining_percent(rolling.remaining_percent())
+    )];
+    if let Some(w) = &weekly {
+        remaining_parts.push(format!(
+            "Weekly: {}",
+            format_remaining_percent(w.remaining_percent())
+        ));
+    }
+    if let Some(m) = &monthly {
+        remaining_parts.push(format!(
+            "30d: {}",
+            format_remaining_percent(m.remaining_percent())
+        ));
+    }
+    if let Some(detail) =
+        ProviderDisplayDetail::new("remaining", "Remaining", remaining_parts.join(" · "))
+    {
+        details.push(detail);
+    }
+
+    Ok((snapshot, details))
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn parse_usage_text(text: &str, now: DateTime<Utc>) -> Result<UsageSnapshot, ProviderError> {
+    parse_usage_with_details(text, now).map(|(snapshot, _)| snapshot)
 }
 
 fn api_window(
     usage: &serde_json::Value,
     names: &[&str],
     now: DateTime<Utc>,
-) -> Option<(f64, DateTime<Utc>)> {
+) -> Option<ApiWindow> {
     let object = names.iter().find_map(|name| usage.get(*name))?;
     let percent = [
         "percent",
@@ -176,7 +278,15 @@ fn api_window(
             .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
             .map(|timestamp| timestamp.with_timezone(&Utc))
     })?;
-    Some((percent, reset))
+    let status = object
+        .get("status")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    Some(ApiWindow {
+        percent,
+        resets_at: reset,
+        status,
+    })
 }
 
 #[cfg(test)]
@@ -398,5 +508,29 @@ mod tests {
             api_error(reqwest::StatusCode::BAD_GATEWAY, "Bearer raw-body-secret").to_string(),
             "OpenCode Go API error: HTTP 502 Bad Gateway"
         );
+    }
+
+    #[test]
+    fn api_error_distinguishes_deprecated_410_gone() {
+        let err = api_error(reqwest::StatusCode::GONE, "");
+        assert!(err.to_string().contains("410 Gone"), "{err}");
+        assert!(err.to_string().contains("deprecated"), "{err}");
+    }
+
+    #[test]
+    fn parse_usage_with_details_surfaces_rate_limited_status_and_remaining() {
+        let now = DateTime::parse_from_rfc3339("2026-12-05T01:47:33Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let text = r#"{"usage":{"rolling":{"status":"ok","percent":0,"resetsAt":"2026-12-05T06:47:33.348Z"},"weekly":{"status":"ok","percent":15,"resetsAt":"2026-12-07T00:00:00.000Z"},"monthly":{"status":"rate-limited","percent":100,"resetsAt":"2026-12-22T08:51:17.000Z"}}}"#;
+        let (snapshot, details) = parse_usage_with_details(text, now).unwrap();
+        assert_eq!(
+            snapshot.login_method.as_deref(),
+            Some("OpenCode Go (Rate limited)")
+        );
+        assert_eq!(details[0].id(), "status");
+        assert_eq!(details[0].value(), "Rate limited (30d)");
+        assert_eq!(details[1].id(), "remaining");
+        assert_eq!(details[1].value(), "5h: 100% · Weekly: 85% · 30d: 0%");
     }
 }

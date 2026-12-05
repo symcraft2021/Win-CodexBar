@@ -109,18 +109,32 @@ async fn fetch_page_text(
     let response = request.send().await?;
     let status = response.status();
     if !status.is_success() {
-        if status.as_u16() == 401 || status.as_u16() == 403 {
-            return Err(ProviderError::AuthRequired);
-        }
-        return Err(ProviderError::Other(format!(
-            "OpenCode Go {what} returned {status}"
-        )));
+        return Err(legacy_http_error(what, status));
     }
     let text = response.text().await?;
     if looks_signed_out(&text) {
         return Err(ProviderError::AuthRequired);
     }
     Ok(text)
+}
+
+fn legacy_http_error(what: &str, status: reqwest::StatusCode) -> ProviderError {
+    match status.as_u16() {
+        401 | 403 => ProviderError::AuthRequired,
+        410 => ProviderError::Other(format!(
+            "OpenCode Go {what} endpoint is deprecated/gone (HTTP 410 Gone)"
+        )),
+        404 | 405 => ProviderError::Other(format!(
+            "OpenCode Go {what} endpoint unavailable or changed (HTTP {status})"
+        )),
+        429 => ProviderError::Other(format!(
+            "OpenCode Go {what} usage/rate limit reached (HTTP 429)"
+        )),
+        500..=599 => ProviderError::Other(format!(
+            "OpenCode Go {what} temporary server error (HTTP {status})"
+        )),
+        _ => ProviderError::Other(format!("OpenCode Go {what} returned {status}")),
+    }
 }
 
 async fn fetch_server_text(
@@ -156,12 +170,7 @@ async fn fetch_server_text(
     let response = request.send().await?;
     let status = response.status();
     if !status.is_success() {
-        if status.as_u16() == 401 || status.as_u16() == 403 {
-            return Err(ProviderError::AuthRequired);
-        }
-        return Err(ProviderError::Other(format!(
-            "OpenCode Go {what} returned {status}"
-        )));
+        return Err(legacy_http_error(what, status));
     }
     let text = response.text().await?;
     if looks_signed_out(&text) {

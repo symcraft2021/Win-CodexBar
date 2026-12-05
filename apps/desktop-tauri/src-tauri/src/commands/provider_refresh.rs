@@ -97,8 +97,18 @@ pub(super) fn unpinned_refresh_ids(
     provider_ids
         .iter()
         .copied()
-        .filter(|id| !is_pinned_seed(state, *id))
+        .filter(|id| !is_pinned_seed(state, *id) && !is_deprecated_endpoint_error(state, *id))
         .collect()
+}
+
+fn is_deprecated_endpoint_error(state: &AppState, id: ProviderId) -> bool {
+    state.provider_cache.iter().any(|snapshot| {
+        snapshot.provider_id == id.cli_name()
+            && snapshot.error.as_deref().is_some_and(|err| {
+                let lower = err.to_ascii_lowercase();
+                lower.contains("410 gone") || lower.contains("deprecated/gone")
+            })
+    })
 }
 
 fn is_pinned_seed(state: &AppState, id: ProviderId) -> bool {
@@ -332,6 +342,25 @@ mod tests {
             ProviderRefreshOutcome::Skipped {
                 reason: ProviderRefreshSkipReason::Active { generation: 42 },
             }
+        );
+    }
+
+    #[test]
+    fn skips_background_retry_after_http_410_gone() {
+        let mut state = AppState::new();
+        let meta = crate::providers::instantiate_provider(ProviderId::OpenCodeGo)
+            .metadata()
+            .clone();
+        state.provider_cache.push(ProviderUsageSnapshot::from_error(
+            ProviderId::OpenCodeGo,
+            &meta,
+            "OpenCode Go workspace API endpoint is deprecated/gone (HTTP 410 Gone)".to_string(),
+            codexbar::core::ProviderStateKind::Unknown,
+        ));
+        assert!(unpinned_refresh_ids(&state, false, &[ProviderId::OpenCodeGo]).is_empty());
+        assert_eq!(
+            unpinned_refresh_ids(&state, true, &[ProviderId::OpenCodeGo]),
+            vec![ProviderId::OpenCodeGo]
         );
     }
 }

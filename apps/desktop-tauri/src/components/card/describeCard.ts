@@ -64,14 +64,20 @@ export function describeCard(
   conversationList: CardConversations | null = null,
 ): MenuCardPresence {
   const hasError = !!provider.error;
-  const hasMetrics = !hasError && visibleMetrics.length > 0;
+  const hasStaleCachedData =
+    hasError &&
+    provider.providerId === "opencodego" &&
+    !!provider.updatedAt?.trim() &&
+    provider.primary.usageKnown !== false;
+  const allowContent = !hasError || hasStaleCachedData;
+  const hasMetrics = allowContent && visibleMetrics.length > 0;
   const hasCost =
-    !hasError &&
+    allowContent &&
     !!provider.cost &&
     (costSummaryDisplayStyle !== "hidden" || provider.cost.alwaysVisible) &&
     !balanceRepeatsDetail(provider);
   const hasDetailSections =
-    !hasError &&
+    allowContent &&
     ((provider.inventory?.length ?? 0) > 0 || (provider.displayDetails?.length ?? 0) > 0);
   const showsDetailSections = hasDetailSections && (!compactOverview || !hasMetrics);
   const localUsage = hasError ? null : chartData?.localUsage ?? null;
