@@ -348,15 +348,17 @@ mod tests {
     #[test]
     fn skips_background_retry_after_http_410_gone() {
         let mut state = AppState::new();
-        let meta = crate::providers::instantiate_provider(ProviderId::OpenCodeGo)
+        let meta = crate::commands::providers::instantiate_provider(ProviderId::OpenCodeGo)
             .metadata()
             .clone();
-        state.provider_cache.push(ProviderUsageSnapshot::from_error(
-            ProviderId::OpenCodeGo,
-            &meta,
-            "OpenCode Go workspace API endpoint is deprecated/gone (HTTP 410 Gone)".to_string(),
-            codexbar::core::ProviderStateKind::Unknown,
-        ));
+        state
+            .provider_cache
+            .push(crate::commands::ProviderUsageSnapshot::from_error(
+                ProviderId::OpenCodeGo,
+                &meta,
+                "OpenCode Go workspace API endpoint is deprecated/gone (HTTP 410 Gone)".to_string(),
+                codexbar::core::ProviderStateKind::Unknown,
+            ));
         assert!(unpinned_refresh_ids(&state, false, &[ProviderId::OpenCodeGo]).is_empty());
         assert_eq!(
             unpinned_refresh_ids(&state, true, &[ProviderId::OpenCodeGo]),
