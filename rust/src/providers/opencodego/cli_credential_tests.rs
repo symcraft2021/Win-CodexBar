@@ -119,12 +119,24 @@ fn ambiguous_or_malformed_credentials_fail_closed() {
 }
 
 #[test]
-fn a_credential_table_never_revives_stale_legacy_auth() {
+fn an_empty_credential_table_falls_back_to_legacy_auth_unless_inactive_row_exists() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(dir.path());
     credential_db(&store, &[]);
-    legacy_auth(&store, "stale-legacy");
-    assert_eq!(load_from_store(&store, now()).unwrap(), None);
+    legacy_auth(&store, "legacy-key");
+    assert_eq!(
+        load_from_store(&store, now()).unwrap().as_deref(),
+        Some("legacy-key")
+    );
+
+    let logged_out_dir = tempfile::tempdir().unwrap();
+    let logged_out_store = self::store(logged_out_dir.path());
+    credential_db(
+        &logged_out_store,
+        &[("opencode-go", 0, r#"{"type":"key","key":"inactive"}"#)],
+    );
+    legacy_auth(&logged_out_store, "stale-legacy");
+    assert_eq!(load_from_store(&logged_out_store, now()).unwrap(), None);
 }
 
 #[test]

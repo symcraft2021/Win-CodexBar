@@ -520,6 +520,17 @@ impl Provider for OpenCodeGoProvider {
                             }
                         }
                     }
+                    if let Ok(Some(cli_token)) = cli_credential::load_cli_credential() {
+                        match usage_api::fetch(&self.client, ctx, &cli_token, usage_api::CLI_SOURCE_LABEL).await {
+                            Ok(result) => return Ok(result),
+                            Err(e) => {
+                                tracing::debug!(
+                                    "OpenCode Go CLI login fallback failed in scoped Auto: {}",
+                                    crate::logging::safe_error_message(&e)
+                                );
+                            }
+                        }
+                    }
                     // The scoped session just failed; do not retry it as an overlay.
                     return self.fetch_local_with_balance(ctx, false).await;
                 }
@@ -550,7 +561,22 @@ impl Provider for OpenCodeGoProvider {
                 // before the ambient CLI login (upstream #4771).
                 match usage_api::usage_credential(ctx, cli_credential::load_cli_credential) {
                     Ok(Some((token, source))) if source == usage_api::CLI_SOURCE_LABEL => {
-                        usage_api::fetch(&self.client, ctx, &token, source).await
+                        return usage_api::fetch(&self.client, ctx, &token, source).await;
+                    }
+                    Ok(_) if !ctx.token_account_isolated => {
+                        if let Ok(Some(cli_token)) = cli_credential::load_cli_credential() {
+                            if let Ok(result) = usage_api::fetch(
+                                &self.client,
+                                ctx,
+                                &cli_token,
+                                usage_api::CLI_SOURCE_LABEL,
+                            )
+                            .await
+                            {
+                                return Ok(result);
+                            }
+                        }
+                        web
                     }
                     Ok(_) => web,
                     Err(e) => {

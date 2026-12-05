@@ -127,7 +127,26 @@ fn read_store(store: &CredentialStore, now: DateTime<Utc>) -> Result<Option<Stri
     if !has_credential_table {
         return legacy_credential(&store.auth_path);
     }
-    active_credential(&conn, now)
+    if let Some(token) = active_credential(&conn, now)? {
+        return Ok(Some(token));
+    }
+    if !has_any_go_credential_row(&conn)? {
+        return legacy_credential(&store.auth_path);
+    }
+    Ok(None)
+}
+
+fn has_any_go_credential_row(conn: &rusqlite::Connection) -> Result<bool, ()> {
+    conn.query_row(
+        "SELECT 1 FROM credential WHERE integration_id IN ('opencode-go', 'opencode') LIMIT 1",
+        [],
+        |_| Ok(()),
+    )
+    .map(|()| true)
+    .or_else(|error| match error {
+        rusqlite::Error::QueryReturnedNoRows => Ok(false),
+        _ => Err(()),
+    })
 }
 
 fn active_credential(
