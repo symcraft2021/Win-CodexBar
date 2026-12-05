@@ -348,7 +348,7 @@ mod tests {
     #[test]
     fn skips_background_retry_after_http_410_gone() {
         let mut state = AppState::new();
-        let meta = crate::commands::providers::instantiate_provider(ProviderId::OpenCodeGo)
+        let meta = codexbar::core::instantiate_provider(ProviderId::OpenCodeGo)
             .metadata()
             .clone();
         state
