@@ -1800,6 +1800,8 @@ describe("MenuCard column layout", () => {
     stale.providerId = "opencodego";
     stale.displayName = "OpenCode Go";
     stale.updatedAt = "2026-12-05T01:40:00Z";
+    stale.primary.resetsAt = "2026-12-05T06:40:00Z";
+    stale.primary.windowMinutes = 300;
     const { container, unmount } = renderCard(stale);
     expect(await screen.findByText(/Stale data \(last fetched:/)).toBeInTheDocument();
     expect(container.querySelector(".menu-metric")).toBeInTheDocument();
@@ -1808,8 +1810,11 @@ describe("MenuCard column layout", () => {
     const empty = provider("OpenCode Go API error: HTTP 410 Gone", 0);
     empty.providerId = "opencodego";
     empty.displayName = "OpenCode Go";
-    empty.updatedAt = "";
-    empty.primary.usageKnown = false;
+    empty.updatedAt = "2026-12-05T01:45:00Z";
+    empty.primary.resetsAt = null;
+    empty.primary.windowMinutes = null;
+    empty.secondary = null;
+    empty.tertiary = null;
     const { container: emptyContainer } = renderCard(empty);
     expect(
       await screen.findByText("OpenCode Go API error: HTTP 410 Gone"),

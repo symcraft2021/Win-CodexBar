@@ -318,7 +318,10 @@ export default function MenuCard({
     provider.error &&
     provider.providerId === "opencodego" &&
     provider.updatedAt?.trim() &&
-    provider.primary.usageKnown !== false
+    (!!provider.primary.resetsAt ||
+      provider.primary.windowMinutes != null ||
+      !!provider.secondary ||
+      !!provider.tertiary)
       ? `Stale data (last fetched: ${new Date(provider.updatedAt).toLocaleString()})`
       : null;
 

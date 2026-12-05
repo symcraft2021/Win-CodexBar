@@ -68,7 +68,10 @@ export function describeCard(
     hasError &&
     provider.providerId === "opencodego" &&
     !!provider.updatedAt?.trim() &&
-    provider.primary.usageKnown !== false;
+    (!!provider.primary.resetsAt ||
+      provider.primary.windowMinutes != null ||
+      !!provider.secondary ||
+      !!provider.tertiary);
   const allowContent = !hasError || hasStaleCachedData;
   const hasMetrics = allowContent && visibleMetrics.length > 0;
   const hasCost =
